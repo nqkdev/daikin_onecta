@@ -2,16 +2,44 @@
   "options": {
     "step": {
       "init": {
+        "title": "Daikin Onecta",
+        "description": "Configureer Daikin Onecta cloud polling",
+        "menu_options": {
+          "general": "Standaard polling aanpassen",
+          "device_select": "Apparaat overrides configureren",
+          "finish": "Wijzigingen opslaan"
+        }
+      },
+      "general": {
+        "title": "Standaard polling",
         "data": {
-          "high_scan_interval": "High frequency period update interval (minutes)",
-          "low_scan_interval": "Low frequency period update interval (minutes)",
-          "high_scan_start": "High frequency period start time",
-          "low_scan_start": "Low frequency period start time",
-          "scan_ignore": "Number of seconds that a data refresh is ignored after a command"
-        },
-        "description": "Configure Daikin Onecta Cloud polling",
-        "title": "Daikin Onecta"
+          "high_scan_interval": "Update-interval hoge frequentie (minuten)",
+          "low_scan_interval": "Update-interval lage frequentie (minuten)",
+          "high_scan_start": "Starttijd hoge frequentie",
+          "low_scan_start": "Starttijd lage frequentie",
+          "scan_ignore": "Aantal seconden dat verversen wordt genegeerd na een commando"
+        }
+      },
+      "device_select": {
+        "title": "Apparaat override",
+        "data": {
+          "device": "Apparaat"
+        }
+      },
+      "device": {
+        "title": "Apparaat override",
+        "description": "Configureer polling-overrides voor {name}",
+        "data": {
+          "override_enabled": "Polling override inschakelen",
+          "high_scan_interval": "Update-interval hoge frequentie (minuten)",
+          "low_scan_interval": "Update-interval lage frequentie (minuten)",
+          "high_scan_start": "Starttijd hoge frequentie",
+          "low_scan_start": "Starttijd lage frequentie"
+        }
       }
+    },
+    "error": {
+      "no_devices": "Geen Daikin-apparaten beschikbaar"
     }
   },
   "config": {

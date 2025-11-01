@@ -1,6 +1,7 @@
 """Config flow for the Daikin platform."""
 import logging
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 import voluptuous as vol
@@ -11,6 +12,8 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.selector import NumberSelector
 from homeassistant.helpers.selector import NumberSelectorConfig
+from homeassistant.helpers.selector import SelectSelector
+from homeassistant.helpers.selector import SelectSelectorConfig
 from homeassistant.helpers.selector import TimeSelector
 
 from .const import DOMAIN
@@ -23,48 +26,173 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
     def __init__(self, config_entry):
         """Initialize HACS options flow."""
+        self.config_entry = config_entry
         self.options = dict(config_entry.options)
+        self._selected_device: str | None = None
 
-    async def async_step_init(self, user_input: dict[str, str] | None = None) -> FlowResult:
-        """Handle a flow initialized by the user."""
-        errors = {}
+    def _get_device_map(self) -> dict[str, str]:
+        """Return mapping of device id to human readable name."""
+        device_map: dict[str, str] = {}
+        domain_data = self.hass.data.get(DOMAIN, {})
+        devices = domain_data.get("daikin_devices", {})
+        for device_id, device in devices.items():
+            name = getattr(device, "name", device_id)
+            device_map[device_id] = name
+
+        overrides: dict[str, dict] = self.options.get("device_overrides", {})
+        for device_id in overrides:
+            device_map.setdefault(device_id, device_id)
+
+        return device_map
+
+    def _default_options(self) -> dict[str, Any]:
+        return {
+            "high_scan_interval": self.options.get("high_scan_interval", 10),
+            "low_scan_interval": self.options.get("low_scan_interval", 30),
+            "high_scan_start": self.options.get("high_scan_start", "07:00:00"),
+            "low_scan_start": self.options.get("low_scan_start", "22:00:00"),
+            "scan_ignore": self.options.get("scan_ignore", 30),
+        }
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Entry point for the options flow."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options={
+                "general": "general",
+                "device_select": "device_select",
+                "finish": "finish",
+            },
+        )
+
+    async def async_step_general(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Configure global polling settings."""
+        defaults = self._default_options()
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            self.options.update(
+                {
+                    "high_scan_interval": user_input["high_scan_interval"],
+                    "low_scan_interval": user_input["low_scan_interval"],
+                    "high_scan_start": user_input["high_scan_start"].strftime("%H:%M:%S"),
+                    "low_scan_start": user_input["low_scan_start"].strftime("%H:%M:%S"),
+                    "scan_ignore": user_input["scan_ignore"],
+                }
+            )
+            return await self.async_step_init()
+
+        data_schema = vol.Schema(
+            {
+                vol.Required("high_scan_interval", default=defaults["high_scan_interval"]): NumberSelector(
+                    NumberSelectorConfig(min=5, max=240, step=1),
+                ),
+                vol.Required("low_scan_interval", default=defaults["low_scan_interval"]): NumberSelector(
+                    NumberSelectorConfig(min=10, max=240, step=1),
+                ),
+                vol.Required(
+                    "high_scan_start",
+                    default=datetime.strptime(defaults["high_scan_start"], "%H:%M:%S").time(),
+                ): TimeSelector(),
+                vol.Required(
+                    "low_scan_start",
+                    default=datetime.strptime(defaults["low_scan_start"], "%H:%M:%S").time(),
+                ): TimeSelector(),
+                vol.Required("scan_ignore", default=defaults["scan_ignore"]): NumberSelector(
+                    NumberSelectorConfig(min=20, max=300, step=1),
+                ),
+            }
+        )
+
+        return self.async_show_form(step_id="general", data_schema=data_schema, errors=errors)
+
+    async def async_step_device_select(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Select a device for configuring overrides."""
+        device_map = self._get_device_map()
+        if not device_map:
+            return self.async_show_form(
+                step_id="device_select",
+                data_schema=vol.Schema({}),
+                errors={"base": "no_devices"},
+            )
+
+        if user_input is not None:
+            self._selected_device = user_input["device"]
+            return await self.async_step_device()
+
+        options = [
+            {"value": device_id, "label": name}
+            for device_id, name in sorted(device_map.items(), key=lambda item: item[1])
+        ]
+
+        data_schema = vol.Schema(
+            {
+                vol.Required("device"): SelectSelector(
+                    SelectSelectorConfig(options=options, translation_key="device"),
+                )
+            }
+        )
+
+        return self.async_show_form(step_id="device_select", data_schema=data_schema)
+
+    async def async_step_device(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Configure overrides for the selected device."""
+        device_id = self._selected_device
+        if device_id is None:
+            return await self.async_step_init()
+
+        overrides: dict[str, dict[str, Any]] = self.options.setdefault("device_overrides", {})
+        current_override = overrides.get(device_id, {})
+        defaults = self._default_options()
+
+        default_high_start = datetime.strptime(
+            current_override.get("high_scan_start", defaults["high_scan_start"]), "%H:%M:%S"
+        ).time()
+        default_low_start = datetime.strptime(
+            current_override.get("low_scan_start", defaults["low_scan_start"]), "%H:%M:%S"
+        ).time()
+
+        if user_input is not None:
+            if user_input["override_enabled"]:
+                overrides[device_id] = {
+                    "high_scan_interval": user_input["high_scan_interval"],
+                    "low_scan_interval": user_input["low_scan_interval"],
+                    "high_scan_start": user_input["high_scan_start"].strftime("%H:%M:%S"),
+                    "low_scan_start": user_input["low_scan_start"].strftime("%H:%M:%S"),
+                }
+            else:
+                overrides.pop(device_id, None)
+
+            return await self.async_step_init()
+
+        data_schema = vol.Schema(
+            {
+                vol.Required("override_enabled", default=bool(current_override)): bool,
+                vol.Required(
+                    "high_scan_interval",
+                    default=current_override.get("high_scan_interval", defaults["high_scan_interval"]),
+                ): NumberSelector(NumberSelectorConfig(min=5, max=240, step=1)),
+                vol.Required(
+                    "low_scan_interval",
+                    default=current_override.get("low_scan_interval", defaults["low_scan_interval"]),
+                ): NumberSelector(NumberSelectorConfig(min=10, max=240, step=1)),
+                vol.Required("high_scan_start", default=default_high_start): TimeSelector(),
+                vol.Required("low_scan_start", default=default_low_start): TimeSelector(),
+            }
+        )
+
+        device_map = self._get_device_map()
+        description_placeholders = {"name": device_map.get(device_id, device_id)}
 
         return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "high_scan_interval",
-                        default=self.options.get("high_scan_interval", 10),
-                    ): NumberSelector(
-                        NumberSelectorConfig(min=5, max=240, step=1),
-                    ),
-                    vol.Required(
-                        "low_scan_interval",
-                        default=self.options.get("low_scan_interval", 30),
-                    ): NumberSelector(
-                        NumberSelectorConfig(min=10, max=240, step=1),
-                    ),
-                    vol.Required(
-                        "high_scan_start",
-                        default=self.options.get("high_scan_start", "07:00:00"),
-                    ): TimeSelector(),
-                    vol.Required(
-                        "low_scan_start",
-                        default=self.options.get("low_scan_start", "22:00:00"),
-                    ): TimeSelector(),
-                    vol.Required(
-                        "scan_ignore",
-                        default=self.options.get("scan_ignore", 30),
-                    ): NumberSelector(
-                        NumberSelectorConfig(min=20, max=300, step=1),
-                    ),
-                }
-            ),
-            errors=errors,
+            step_id="device",
+            data_schema=data_schema,
+            description_placeholders=description_placeholders,
         )
+
+    async def async_step_finish(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Persist the updated options."""
+        return self.async_create_entry(title="", data=self.options)
 
     async def _update_options(self):
         """Update config entry options."""

@@ -65,10 +65,20 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
 async def async_unload_entry(hass, config_entry):
     """Unload a config entry."""
     _LOGGER.debug("Unloading integration...")
-    await asyncio.gather(*(hass.config_entries.async_forward_entry_unload(config_entry, component) for component in COMPONENT_TYPES))
-    hass.data[DOMAIN].clear()
-    if not hass.data[DOMAIN]:
-        hass.data.pop(DOMAIN)
+    await asyncio.gather(
+        *(
+            hass.config_entries.async_forward_entry_unload(config_entry, component)
+            for component in COMPONENT_TYPES
+        )
+    )
+
+    domain_data = hass.data.get(DOMAIN)
+    if domain_data is None:
+        return True
+
+    domain_data.clear()
+    if not domain_data:
+        hass.data.pop(DOMAIN, None)
     return True
 
 

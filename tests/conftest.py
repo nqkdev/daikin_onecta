@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import patch
@@ -19,6 +20,38 @@ from custom_components.daikin_onecta.const import DAIKIN_API_URL
 
 truncate.DEFAULT_MAX_LINES = 9999
 truncate.DEFAULT_MAX_CHARS = 9999
+
+
+@pytest.fixture(autouse=True)
+def _pycares_named_shutdown_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure the pycares shutdown thread uses a deterministic name for cleanup checks."""
+
+    try:
+        from pycares import _ChannelShutdownManager
+    except ImportError:  # pragma: no cover - optional dependency
+        yield
+        return
+
+    original_start = _ChannelShutdownManager.start
+
+    def start(self) -> None:  # type: ignore[override]
+        if self._thread is not None:
+            return
+        with self._start_lock:
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(
+                target=self._run_safe_shutdown_loop,
+                daemon=True,
+                name="waitpid-pycares",
+            )
+            self._thread.start()
+
+    monkeypatch.setattr(_ChannelShutdownManager, "start", start)
+    try:
+        yield
+    finally:
+        monkeypatch.setattr(_ChannelShutdownManager, "start", original_start)
 
 
 def load_fixture_json(name):
