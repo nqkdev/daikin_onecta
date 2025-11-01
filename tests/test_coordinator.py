@@ -9,6 +9,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.daikin_onecta.const import DAIKIN_API
+from custom_components.daikin_onecta.const import DAIKIN_DEVICES
 from custom_components.daikin_onecta.const import DOMAIN
 from custom_components.daikin_onecta.coordinator import OnectaDataUpdateCoordinator
 
@@ -17,8 +18,11 @@ from custom_components.daikin_onecta.coordinator import OnectaDataUpdateCoordina
 def mock_hass():
     """Return a mocked HomeAssistant instance."""
     hass = MagicMock(spec=HomeAssistant)
-    hass.data = {DOMAIN: {DAIKIN_API: MagicMock()}}
+    hass.data = {DOMAIN: {DAIKIN_API: MagicMock(), DAIKIN_DEVICES: {}}}
     hass.data[DOMAIN][DAIKIN_API].rate_limits = {"remaining_day": 100, "retry_after": 0}
+    device = MagicMock()
+    device.name = "Living Room"
+    hass.data[DOMAIN][DAIKIN_DEVICES]["device-1"] = device
     return hass
 
 
@@ -58,36 +62,33 @@ class TestOnectaDataUpdateCoordinator:
         assert coordinator.in_between(time(22, 0, 0), start, end)
         assert coordinator.in_between(time(23, 0, 0), start, end)
 
-    @patch("custom_components.daikin_onecta.coordinator.datetime")
+    @patch("custom_components.daikin_onecta.coordinator.datetime", wraps=datetime)
     def test_high_scan_interval(self, mock_datetime, coordinator, mock_hass):
         """High scan interval should apply during high-frequency window."""
         mock_now = datetime(2023, 1, 1, 10, 0, 0)
         mock_datetime.now.return_value = mock_now
-        mock_datetime.strptime.side_effect = datetime.strptime
 
         expected = timedelta(minutes=10)
         result = coordinator.determine_update_interval(mock_hass)
         assert result == expected
 
-    @patch("custom_components.daikin_onecta.coordinator.datetime")
+    @patch("custom_components.daikin_onecta.coordinator.datetime", wraps=datetime)
     def test_low_scan_interval(self, mock_datetime, coordinator, mock_hass):
         """Low scan interval should apply outside transition windows."""
         mock_now = datetime(2023, 1, 1, 23, 0, 0)
         mock_datetime.now.return_value = mock_now
-        mock_datetime.strptime.side_effect = datetime.strptime
 
         with patch.object(coordinator, "in_between", side_effect=[False, False]):
             expected = timedelta(minutes=30)
             result = coordinator.determine_update_interval(mock_hass)
             assert result == expected
 
-    @patch("custom_components.daikin_onecta.coordinator.datetime")
+    @patch("custom_components.daikin_onecta.coordinator.datetime", wraps=datetime)
     @patch("custom_components.daikin_onecta.coordinator.random")
     def test_transition_period_randomization(self, mock_random, mock_datetime, coordinator, mock_hass):
         """During transition, interval is randomized between floor and low interval."""
         mock_now = datetime(2023, 1, 1, 22, 5, 0)
         mock_datetime.now.return_value = mock_now
-        mock_datetime.strptime.side_effect = datetime.strptime
         mock_random.randint.return_value = 120  # 2 minutes
 
         with patch.object(coordinator, "in_between", side_effect=[False, True]):
@@ -96,12 +97,11 @@ class TestOnectaDataUpdateCoordinator:
             assert result == expected
             mock_random.randint.assert_called_once_with(60, 1800)
 
-    @patch("custom_components.daikin_onecta.coordinator.datetime")
+    @patch("custom_components.daikin_onecta.coordinator.datetime", wraps=datetime)
     def test_rate_limit_exceeded(self, mock_datetime, coordinator, mock_hass):
         """When rate limit is exceeded, interval = retry_after + fallback (60s)."""
         mock_now = datetime(2023, 1, 1, 23, 0, 0)
         mock_datetime.now.return_value = mock_now
-        mock_datetime.strptime.side_effect = datetime.strptime
 
         # Simulate daily rate limit reached
         mock_hass.data[DOMAIN][DAIKIN_API].rate_limits = {"remaining_day": 0, "retry_after": 3000}
@@ -110,3 +110,31 @@ class TestOnectaDataUpdateCoordinator:
             expected = timedelta(seconds=3060)  # 3000 + 60
             result = coordinator.determine_update_interval(mock_hass)
             assert result == expected
+
+    @patch("custom_components.daikin_onecta.coordinator.datetime", wraps=datetime)
+    def test_device_override_applied(self, mock_datetime, mock_hass):
+        """Device-specific overrides should influence polling interval."""
+        config_entry = MagicMock()
+        config_entry.options = {
+            "low_scan_interval": 30,
+            "high_scan_interval": 10,
+            "high_scan_start": "07:00:00",
+            "low_scan_start": "22:00:00",
+            "device_overrides": {
+                "device-1": {
+                    "high_scan_interval": 20,
+                    "low_scan_interval": 45,
+                    "high_scan_start": "06:00:00",
+                    "low_scan_start": "21:00:00",
+                }
+            },
+        }
+
+        coordinator = OnectaDataUpdateCoordinator(mock_hass, config_entry)
+
+        mock_now = datetime(2023, 1, 1, 8, 0, 0)
+        mock_datetime.now.return_value = mock_now
+
+        expected = timedelta(minutes=20)
+        result = coordinator.determine_update_interval(mock_hass)
+        assert result == expected

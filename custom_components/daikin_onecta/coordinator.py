@@ -75,21 +75,43 @@ class OnectaDataUpdateCoordinator(DataUpdateCoordinator):
         _LOGGER.info("Daikin coordinator changed interval to '%s'", self.update_interval)
 
     def determine_update_interval(self, hass: HomeAssistant):
-        # Default of low scan minutes interval
-        scan_interval = self.options.get("low_scan_interval", 30) * 60
-        high_scan_interval = self.options.get("high_scan_interval", 10) * 60
-        hs = datetime.strptime(self.options.get("high_scan_start", "07:00:00"), "%H:%M:%S").time()
-        ls_datetime = datetime.strptime(self.options.get("low_scan_start", "22:00:00"), "%H:%M:%S")
-        ls = ls_datetime.time()
-        if self.in_between(datetime.now().time(), hs, ls):
-            scan_interval = high_scan_interval
+        scan_interval = None
+        now = datetime.now().time()
+        default_options = self._resolve_scan_options()
+        device_overrides: dict[str, dict] = self.options.get("device_overrides", {})
+
+        domain_data = hass.data.get(DOMAIN, {})
+        devices = domain_data.get(DAIKIN_DEVICES, {})
+
+        scan_options: list[dict] = []
+        if devices:
+            for device_id in devices:
+                scan_options.append(self._resolve_scan_options(device_overrides.get(device_id)))
         else:
-            # When switching from high to low frequency polling we need to randomize the first
-            # poll so that we spread the load to daikin, so for example when we have a low start at
-            # 22:00 and a high scan interval of 9 minutes we randomize the next poll when it is
-            # between 22:00 and 22:09
-            if self.in_between(datetime.now().time(), ls, (ls_datetime + timedelta(seconds=high_scan_interval)).time()):
-                scan_interval = random.randint(60, int(scan_interval))
+            scan_options.append(default_options)
+
+        for device_id, override in device_overrides.items():
+            if device_id not in devices:
+                scan_options.append(self._resolve_scan_options(override))
+
+        for options in scan_options:
+            current_interval = options["low_scan_interval"] * 60
+            high_scan_interval = options["high_scan_interval"] * 60
+            hs = datetime.strptime(options["high_scan_start"], "%H:%M:%S").time()
+            ls_datetime = datetime.strptime(options["low_scan_start"], "%H:%M:%S")
+            ls = ls_datetime.time()
+
+            if self.in_between(now, hs, ls):
+                current_interval = high_scan_interval
+            else:
+                if self.in_between(now, ls, (ls_datetime + timedelta(seconds=high_scan_interval)).time()):
+                    current_interval = random.randint(60, int(current_interval))
+
+            if scan_interval is None or current_interval < scan_interval:
+                scan_interval = current_interval
+
+        if scan_interval is None:
+            scan_interval = default_options["low_scan_interval"] * 60
 
         # When we hit our daily rate limit we check the retry_after which is the amount of seconds
         # we have to wait before we can make a call again
@@ -98,6 +120,20 @@ class OnectaDataUpdateCoordinator(DataUpdateCoordinator):
             scan_interval = max(daikin_api.rate_limits["retry_after"] + 60, scan_interval)
 
         return timedelta(seconds=scan_interval)
+
+    def _resolve_scan_options(self, overrides: dict | None = None) -> dict:
+        """Build a scan configuration from defaults and overrides."""
+        options = {
+            "high_scan_interval": self.options.get("high_scan_interval", 10),
+            "low_scan_interval": self.options.get("low_scan_interval", 30),
+            "high_scan_start": self.options.get("high_scan_start", "07:00:00"),
+            "low_scan_start": self.options.get("low_scan_start", "22:00:00"),
+        }
+
+        if overrides:
+            options = options | overrides
+
+        return options
 
     def in_between(self, now, start, end):
         if start <= end:

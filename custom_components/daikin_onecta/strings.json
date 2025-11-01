@@ -30,16 +30,44 @@
   "options": {
     "step": {
       "init": {
+        "title": "Daikin Onecta",
+        "description": "Configure Daikin Onecta Cloud polling",
+        "menu_options": {
+          "general": "Adjust default polling",
+          "device_select": "Configure device overrides",
+          "finish": "Save changes"
+        }
+      },
+      "general": {
+        "title": "Default polling",
         "data": {
-          "high_scan_interval": "High frequency period update interval (minutes)XX",
+          "high_scan_interval": "High frequency period update interval (minutes)",
           "low_scan_interval": "Low frequency period update interval (minutes)",
           "high_scan_start": "High frequency period start time",
           "low_scan_start": "Low frequency period start time",
           "scan_ignore": "Number of seconds that a data refresh is ignored after a command"
-        },
-        "description": "Configure Daikin Onecta Cloud polling",
-        "title": "Daikin Onecta"
+        }
+      },
+      "device_select": {
+        "title": "Device override",
+        "data": {
+          "device": "Device"
+        }
+      },
+      "device": {
+        "title": "Device override",
+        "description": "Configure polling overrides for {name}",
+        "data": {
+          "override_enabled": "Enable polling override",
+          "high_scan_interval": "High frequency period update interval (minutes)",
+          "low_scan_interval": "Low frequency period update interval (minutes)",
+          "high_scan_start": "High frequency period start time",
+          "low_scan_start": "Low frequency period start time"
+        }
       }
+    },
+    "error": {
+      "no_devices": "No devices available"
     }
   },
   "issues": {
